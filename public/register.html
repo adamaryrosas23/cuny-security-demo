@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Register</title>
+
+  <style>
+    body {
+      font-family: system-ui, Arial, sans-serif;
+      background: #f5f5f5;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      margin: 0;
+    }
+
+    .box {
+      background: white;
+      padding: 2rem;
+      width: 360px;
+      border-radius: 10px;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.12);
+    }
+
+    h2 {
+      margin-top: 0;
+      margin-bottom: 1rem;
+      color: #0033a0;
+      text-align: center;
+      font-size: 22px;
+      font-weight: 700;
+    }
+
+    input {
+      width: 100%;
+      padding: 0.8rem;
+      margin-top: 0.7rem;
+      font-size: 16px;
+      border: 1px solid #ccc;
+      border-radius: 6px;
+    }
+
+    input:focus {
+      border-color: #0033a0;
+      outline: none;
+    }
+
+    button {
+      width: 100%;
+      padding: 0.85rem;
+      margin-top: 1rem;
+      background: #0033a0;
+      color: white;
+      border: none;
+      border-radius: 6px;
+      font-size: 17px;
+      cursor: pointer;
+      transition: 0.2s;
+    }
+
+    button:hover {
+      background: #002070;
+    }
+
+    .error {
+      margin-top: 0.8rem;
+      color: #d00;
+      font-size: 14px;
+      font-weight: 600;
+      text-align: center;
+    }
+
+    .success {
+      margin-top: 0.8rem;
+      color: #2ecc71;
+      font-size: 14px;
+      font-weight: 600;
+      text-align: center;
+    }
+  </style>
+</head>
+
+<body>
+
+  <div class="box">
+    <h2>Create Account</h2>
+
+    <input id="fullName" placeholder="Full Name">
+    <input id="email" placeholder="Email">
+    <input id="password" type="password" placeholder="Password">
+
+    <button id="registerBtn" onclick="registerUser()">Register</button>
+
+    <div id="msg"></div>
+  </div>
+
+  <script>
+    async function registerUser() {
+      const fullName = document.getElementById("fullName").value.trim();
+      const email = document.getElementById("email").value.trim();
+      const password = document.getElementById("password").value.trim();
+      const msg = document.getElementById("msg");
+      const btn = document.getElementById("registerBtn");
+
+      msg.innerHTML = "";
+      msg.className = "";
+
+      if (!fullName || !email || !password) {
+        msg.className = "error";
+        msg.innerText = "All fields are required.";
+        return;
+      }
+
+      if (password.length < 6) {
+        msg.className = "error";
+        msg.innerText = "Password must be at least 6 characters.";
+        return;
+      }
+
+      btn.disabled = true;
+      btn.innerText = "Registering...";
+
+      const res = await fetch("/api/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fullName, email, password })
+      });
+
+      const data = await res.json();
+
+      btn.disabled = false;
+      btn.innerText = "Register";
+
+      if (data.status === "ok") {
+        msg.className = "success";
+        msg.innerText = "Account created! Redirecting...";
+        setTimeout(() => window.location.href = "index.html", 1200);
+      } else {
+        msg.className = "error";
+        msg.innerText = data.message || "Registration failed.";
+      }
+    }
+  </script>
+
+</body>
+</html>

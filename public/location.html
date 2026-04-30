@@ -1,0 +1,315 @@
+
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Login Location History</title>
+
+    <link rel="stylesheet" href="location.css">
+
+    <!-- Leaflet -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+
+    <!-- Chart -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <!-- FingerprintJS -->
+    <script src="https://cdn.jsdelivr.net/npm/@fingerprintjs/fingerprintjs@3/dist/fp.min.js"></script>
+</head>
+
+<body>
+
+<header class="cf-header">
+    <div class="cf-mainbar">
+        <img src="icons/jjlogo.png" class="cf-logo" alt="CUNY Logo">
+
+        <div class="cf-center">
+            <h2>Login Location History</h2>
+        </div>
+
+        <div class="cf-right">
+            <a href="dashboard.html" style="color:white; text-decoration:none;">Back to Dashboard</a>
+        </div>
+    </div>
+</header>
+
+<div class="cf-wrapper">
+
+    <!-- Records CLIENT SIGNALS -->
+    <div class="section-title">Client Signals</div>
+
+    <div class="info-block">
+        <span class="info-label">Device Fingerprint:</span>
+        <span class="info-value" id="fp-display">Loading...</span>
+    </div>
+
+    <div class="info-block">
+        <span class="info-label">Location:</span>
+        <span class="info-value" id="loc-display">Loading...</span>
+    </div>
+
+    <div class="mfa-box">
+        <b>Context‑Aware MFA:</b> <span style="color:green;">ON</span><br>
+        <small>Device fingerprint & location checked on every login</small>
+    </div>
+
+
+    <!-- List of TRUSTED DEVICES -->
+    <div class="section-title">Trusted Devices</div>
+    <div id="trusted-devices" class="info-block">Loading...</div>
+
+
+    <!-- RISK SCORE Display -->
+    <div class="section-title">Risk Score Trend</div>
+    <canvas id="riskChart" height="120"></canvas>
+
+
+    <!-- MAP -->
+    <div class="section-title">All Login Locations</div>
+    <div id="map"></div>
+
+
+    <!-- CURRENT RISK -->
+    <div class="section-title">Current Login Risk</div>
+    <div id="geo-risk" class="info-block" style="font-size:18px;">Checking...</div>
+
+
+    <!-- LOGIN HISTORY -->
+    <div class="section-title">Login History</div>
+    <table id="history-table">
+        <thead>
+            <tr>
+                <th>Date</th>
+                <th>City</th>
+                <th>Region</th>
+                <th>Country</th>
+                <th>Risk</th>
+                <th>MFA</th>
+            </tr>
+        </thead>
+        <tbody></tbody>
+    </table>
+
+
+    <!-- SECURITY LOGS -->
+    <div class="section-title">Security Logs</div>
+    <table id="security-table">
+        <thead>
+            <tr>
+                <th>Attempt</th>
+                <th>Risk Score</th>
+                <th>Fingerprint Match</th>
+                <th>MFA Required</th>
+            </tr>
+        </thead>
+        <tbody></tbody>
+    </table>
+
+</div>
+
+<!-- FingerprintJS -->
+<script src="https://cdn.jsdelivr.net/npm/@fingerprintjs/fingerprintjs@3/dist/fp.min.js"></script>
+
+<script>
+/* ---------------------- GLOBALS ---------------------- */
+const token = localStorage.getItem("authToken");
+if (!token) window.location.href = "index.html";
+
+let map;
+
+/* ---------------------- GET CURRENT LOCATION ---------------------- */
+async function getCurrentLocation() {
+    const res = await fetch("https://ipapi.co/json/");
+    const data = await res.json();
+
+    document.getElementById("loc-display").innerText =
+        `${data.city}, ${data.region}, ${data.country_name}`;
+
+    return {
+        city: data.city,
+        region: data.region,
+        country: data.country_name,
+        latitude: data.latitude,
+        longitude: data.longitude
+    };
+}
+
+/* ---------------------- SESSION VERIFY ---------------------- */
+async function verifySession() {
+    const fp = await FingerprintJS.load();
+    const result = await fp.get();
+    const fingerprint = result.visitorId;
+
+    document.getElementById("fp-display").innerText = fingerprint;
+
+    const location = await getCurrentLocation();
+
+    const res = await fetch("/api/verify-session", {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + token
+        },
+        body: JSON.stringify({ fingerprint, location })
+    });
+
+    const data = await res.json();
+
+    if (!data.valid) {
+        alert("Session invalid — logging out.");
+        localStorage.removeItem("authToken");
+        window.location.href = "index.html";
+    }
+}
+
+/* ---------------------- LOAD LOGIN HISTORY ---------------------- */
+async function loadHistory() {
+    const res = await fetch("/api/login-history", {
+        headers: { "Authorization": "Bearer " + token }
+    });
+
+    const events = await res.json();
+    renderHistoryTable(events);
+    renderMap(events);
+    renderRiskChart(events);
+    renderSecurityLogs(events);
+}
+
+/* ---------------------- TRUSTED DEVICES ---------------------- */
+async function loadTrustedDevices() {
+    const res = await fetch("/api/user-info", {
+        headers: { "Authorization": "Bearer " + token }
+    });
+
+    const user = await res.json();
+
+    document.getElementById("trusted-devices").innerHTML = `
+        <b>Email:</b> ${user.email}<br>
+        <b>Fingerprint:</b> ${user.fingerprint}<br>
+        <b>Last Known Location:</b><br>
+        ${user.lastLocation?.city}, ${user.lastLocation?.region}<br>
+        ${user.lastLocation?.country}
+    `;
+}
+
+/* ---------------------- RISK BADGE ---------------------- */
+function computeRisk() {
+    document.getElementById("geo-risk").innerText = "🟢 Normal";
+}
+
+/* ---------------------- TABLE RENDER ---------------------- */
+function renderHistoryTable(events) {
+    const tbody = document.querySelector("#history-table tbody");
+    tbody.innerHTML = "";
+
+    events.forEach(ev => {
+        const row = document.createElement("tr");
+
+        row.innerHTML = `
+            <td>${new Date(ev.timestamp).toLocaleString()}</td>
+            <td>${ev.location?.city || "-"}</td>
+            <td>${ev.location?.region || "-"}</td>
+            <td>${ev.location?.country || "-"}</td>
+            <td>${ev.geoRisk || "Normal"}</td>
+            <td>${ev.mfaRequired ? "Yes" : "No"}</td>
+        `;
+
+        tbody.appendChild(row);
+    });
+}
+
+/* ---------------------- SECURITY LOGS ---------------------- */
+function renderSecurityLogs(events) {
+    const tbody = document.querySelector("#security-table tbody");
+    tbody.innerHTML = "";
+
+    events.forEach((ev, i) => {
+        const row = document.createElement("tr");
+
+        row.innerHTML = `
+            <td>${i + 1}</td>
+            <td>${ev.geoScore || 0}</td>
+            <td>${ev.fpMatch ? "Yes" : "No"}</td>
+            <td>${ev.mfaRequired ? "Yes" : "No"}</td>
+        `;
+
+        tbody.appendChild(row);
+    });
+}
+
+/* ---------------------- MAP RENDER ---------------------- */
+function renderMap(events) {
+    map = L.map('map').setView([40.7128, -74.0060], 3);
+
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19
+    }).addTo(map);
+
+    const bounds = [];
+
+    events.forEach(ev => {
+        if (!ev.location || !ev.location.latitude) return;
+
+        const lat = ev.location.latitude;
+        const lon = ev.location.longitude;
+
+        const marker = L.marker([lat, lon]).addTo(map);
+
+        marker.bindPopup(`
+            <b>${ev.location.city}, ${ev.location.region}</b><br>
+            ${ev.location.country}<br><br>
+            <b>Risk:</b> ${ev.geoRisk}<br>
+            <b>MFA:</b> ${ev.mfaRequired ? "Yes" : "No"}<br>
+            <b>Date:</b> ${new Date(ev.timestamp).toLocaleString()}
+        `);
+
+        bounds.push([lat, lon]);
+    });
+
+    if (bounds.length > 0) {
+        map.fitBounds(bounds, { padding: [40, 40] });
+    }
+}
+
+/* ---------------------- RISK CHART ---------------------- */
+function renderRiskChart(events) {
+    const ctx = document.getElementById("riskChart");
+
+    const labels = events.map((e, i) => "Attempt " + (i + 1));
+    const scores = events.map(e => e.geoScore || 0);
+
+    new Chart(ctx, {
+        type: "line",
+        data: {
+            labels,
+            datasets: [{
+                label: "Risk Score",
+                data: scores,
+                borderColor: "#0033a0",
+                backgroundColor: "rgba(0,51,160,0.2)",
+                borderWidth: 2,
+                tension: 0.3
+            }]
+        },
+        options: {
+            scales: {
+                y: { min: 0, max: 100 }
+            }
+        }
+    });
+}
+
+/* ---------------------- INIT ---------------------- */
+(async function init() {
+    await verifySession();
+    await loadTrustedDevices();
+    computeRisk();
+    await loadHistory();
+})();
+</script>
+
+</body>
+</html>
